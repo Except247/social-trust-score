@@ -1,0 +1,25 @@
+@use '../abstract/variables' as *;
+@use '../abstract/mixins' as *;
+
+.sidebar__item {
+    display: block;
+    padding: 10px 12px;
+    border-radius: $radius-sm;
+    color: $color-text-secondary;
+    transition: background $transition-default;
+
+    &:hover {
+        background: $color-bg-soft;
+    }
+
+    &.is-active {
+        background: $color-bg-surface;
+    }
+}
+
+.sidebar__item-title {
+    display: block;
+    font-size: $font-size-md;
+    line-height: $line-height-sm;
+    @include text-truncate;
+}

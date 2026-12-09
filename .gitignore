@@ -1,0 +1,71 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+.aws/
+.netrc
+.npmrc
+auth.json
+*.pem
+*.key
+
+# Database backups and local data
+*.dump
+*.dump.*
+*.backup
+*.bak
+*.sql
+!docker/postgres/init/*.sql
+*.sql.gz
+*.sqlite
+*.sqlite-*
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+/backups/
+/dumps/
+
+# Dependencies and generated frontend output
+vendor/
+node_modules/
+src/public/build/
+src/public/hot
+src/public/storage
+src/public/uploads/
+
+# Laravel runtime data and diagnostic output
+*.log
+.phpunit.result.cache
+.phpunit.cache/
+src/storage/app/**
+!src/storage/app/**/
+!src/storage/app/**/.gitignore
+src/storage/framework/sessions/*
+!src/storage/framework/sessions/.gitignore
+src/storage/framework/views/*
+!src/storage/framework/views/.gitignore
+src/storage/framework/cache/data/*
+!src/storage/framework/cache/data/.gitignore
+src/storage/logs/*
+!src/storage/logs/.gitignore
+src/bootstrap/cache/*.php
+/tmp/
+/diagnostics-local/
+/docs/
+
+# IDE, OS and local agent state
+.idea/
+.vscode/
+.fleet/
+.zed/
+.codex/
+.agents/
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# Generated Filament assets
+/src/public/css/filament/
+/src/public/js/filament/
+/src/public/fonts/filament/

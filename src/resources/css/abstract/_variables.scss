@@ -1,0 +1,65 @@
+$font-family-base: Inter, Arial, sans-serif;
+
+$color-bg-app: #1d203a;
+$gradient-bg-app: linear-gradient(to bottom, #1d203a, #212121);
+$color-bg-sidebar: #17192d;
+$color-bg-surface: #2c3144;
+$color-bg-surface-hover: #33384f;
+$color-bg-surface-alt: #2f345b;
+$color-bg-soft: #1c2536;
+$color-bg-soft-hover: #1e253a;
+
+$color-text-primary: #ececec;
+$color-text-secondary: #d4d4d8;
+$color-text-muted: #a1a1aa;
+$color-text-placeholder: #9ca3af;
+$color-text-hint: #8b8b93;
+$color-text-dark: #111111;
+$color-text-white: #ffffff;
+$color-title: #fafafa;
+
+$color-border-primary: #32353a;
+$color-border-secondary: #3f4660;
+$color-border-soft: #343434;
+$color-border-focus: #4e515e;
+$color-border-hover: #2b3548;
+
+$color-accent: #1387b2;
+$color-user-avatar: #4b5563;
+$color-avatar-default: #3a3a3a;
+
+$space-1: 4px;
+$space-2: 8px;
+$space-3: 10px;
+$space-4: 12px;
+$space-5: 15px;
+$space-6: 16px;
+$space-7: 20px;
+$space-8: 24px;
+$space-9: 40px;
+
+$radius-sm: 10px;
+$radius-md: 12px;
+$radius-lg: 20px;
+
+$font-size-xs: 12px;
+$font-size-sm: 13px;
+$font-size-md: 14px;
+$font-size-base: 15px;
+$font-size-lg: 18px;
+
+$line-height-tight: 1.2;
+$line-height-sm: 1.4;
+$line-height-base: 1.6;
+$line-height-lg: 1.7;
+
+$sidebar-width: 260px;
+$sidebar-width-lg: 220px;
+$header-height: 64px;
+
+$z-header: 10;
+
+$transition-default: 0.2s ease;
+
+$bp-lg: 991px;
+$bp-md: 768px;

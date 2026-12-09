@@ -1,0 +1,33 @@
+@use '../abstract/variables' as *;
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: $font-family-base;
+    background: $color-bg-app;
+    color: $color-text-primary;
+    height: 100%;
+}
+
+body {
+    overflow: hidden;
+}
+
+a {
+    color: inherit;
+    text-decoration: none;
+}
+
+button,
+textarea,
+input {
+    font: inherit;
+}
+
+button {
+    cursor: pointer;
+    border: none;
+    background: none;
+}

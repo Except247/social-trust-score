@@ -1,0 +1,64 @@
+@use '../abstract/variables' as *;
+@use '../abstract/mixins' as *;
+
+.app-header {
+    min-height: $header-height;
+    border-bottom: 1px solid $color-border-primary;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $space-4 $space-7;
+    gap: $space-6;
+    background: $color-bg-app;
+    position: sticky;
+    top: 0;
+    z-index: $z-header;
+}
+
+.app-header__left {
+    display: flex;
+    align-items: center;
+    gap: $space-5;
+    min-width: 0;
+}
+
+.app-header__menu-btn {
+    display: none;
+    width: 40px;
+    height: 40px;
+    border-radius: $radius-sm;
+    color: $color-text-primary;
+    background: $color-bg-surface;
+}
+
+.app-header__title-wrap {
+    min-width: 0;
+}
+
+.app-header__title {
+    margin: 0;
+    font-size: $font-size-lg;
+    line-height: $line-height-tight;
+    font-weight: 600;
+    color: $color-title;
+}
+
+.app-header__subtitle {
+    margin-top: $space-1;
+    font-size: $font-size-sm;
+    line-height: $line-height-sm;
+    color: $color-text-muted;
+}
+
+@include respond-max($bp-md) {
+    .app-header {
+        padding-left: $space-5;
+        padding-right: $space-5;
+    }
+
+    .app-header__menu-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+}

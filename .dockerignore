@@ -1,0 +1,65 @@
+# Version control
+.git
+
+# IDE and local AI tools
+.idea
+.vscode
+.agents
+.codex
+
+# Local documentation
+docs
+
+# Environment files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Dependencies
+src/vendor
+src/vendor_backup*
+src/node_modules
+
+# Generated frontend assets
+src/public/build
+src/public/hot
+src/public/css/filament
+src/public/js/filament
+src/public/fonts/filament
+
+# Laravel runtime
+src/storage/logs/*
+src/storage/framework/cache/*
+src/storage/framework/sessions/*
+src/storage/framework/views/*
+src/bootstrap/cache/*.php
+
+# Local database
+**/*.sqlite
+**/*.sqlite3
+**/*.dump
+**/*.sql.gz
+
+# Test cache
+src/.phpunit.cache
+src/.phpunit.result.cache
+
+# Archives
+**/*.zip
+**/*.tar
+**/*.tar.gz
+
+# Private keys
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+
+# Local application data
+src/storage/app/private/*
+src/storage/app/public/*
+src/public/storage
+
+# Additional dependency backups
+src/vendor-old*
+src/vendor-backup*
