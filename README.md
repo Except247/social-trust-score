@@ -17,26 +17,51 @@ Social Trust Score помогает извлекать проверяемые у
 
 2. Задайте одинаковый локальный пароль PostgreSQL в `DB_PASSWORD` обоих файлов. Корневой `.env` читает Compose, `src/.env` — Laravel. Укажите `OPENAI_API_KEY` в Laravel для извлечения, embeddings и проверки утверждений. `TWITTER_BEARER` нужен, если ID автора не удалось получить из HTML и используется X API fallback. Учетные данные хранятся только в локальных env-файлах.
 
-3. Запустите основной стек и подготовьте Laravel. Ключ приложения генерируется один раз на новом окружении.
+3. Запустите основной стек и дождитесь готовности PostgreSQL к подключениям.
 
    ```bash
    docker compose up -d --build
+   docker compose exec -T postgres pg_isready -U ai_kb_user -d ai_kb
+   ```
+
+   Если PostgreSQL ещё не готов, повторите проверку перед продолжением.
+
+   При создании нового каталога данных PostgreSQL запускает [init-скрипт pgvector](docker/postgres/init/01-vector.sql). На уже инициализированном volume скрипт повторно не запускается. Если расширение отсутствует в целевой базе, пользователь с соответствующими правами должен выполнить `CREATE EXTENSION IF NOT EXISTS vector;` перед первой миграцией, которая использует этот тип. Существующий volume для этого не нужно пересоздавать.
+
+4. Установите PHP-зависимости по lock-файлу и подготовьте Laravel. Ключ приложения генерируется один раз на новом окружении.
+
+   ```bash
    docker compose exec -T php composer install
    docker compose exec -T php php artisan key:generate
    docker compose exec -T php php artisan migrate
    docker compose exec -T php php artisan db:seed --class=SocialPlatformSeeder
+   docker compose exec -T php php artisan optimize:clear
+   ```
+
+   Очистку кэшей выполняйте после миграций: при использовании database cache таблица `cache` должна уже существовать.
+
+5. Создайте первого пользователя Filament.
+
+   ```bash
    docker compose exec php php artisan make:filament-user
    ```
 
-   При создании нового каталога данных PostgreSQL запускает [init-скрипт pgvector](docker/postgres/init/01-vector.sql). На уже инициализированном volume скрипт повторно не запускается. Если расширение отсутствует в целевой базе, пользователь с соответствующими правами должен выполнить `CREATE EXTENSION IF NOT EXISTS vector;` перед первой миграцией, которая использует этот тип. Существующий volume для этого не нужно пересоздавать.
-
-4. Соберите SPA по lock-файлу.
+6. Соберите SPA по lock-файлу.
 
    ```bash
    cd src
    npm ci
    npm run typecheck
    npm run build
+   cd ..
+   ```
+
+7. Проверьте доступность приложения и страницы авторизации Filament.
+
+   ```bash
+   curl -f http://localhost:8080/up
+   curl -f -o /dev/null http://localhost:8080/admin/login
+   curl -f -o /dev/null http://localhost:8080/sources/create
    ```
 
 Приложение доступно на `http://localhost:8080/sources/create`, Filament — на `http://localhost:8080/admin`. Панель работает с публикациями, Claims и Subjects. Ресурсы Filament автоматически публикуются через Composer-хук post-autoload-dump.
