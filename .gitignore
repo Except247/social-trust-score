@@ -52,7 +52,6 @@ src/storage/logs/*
 src/bootstrap/cache/*.php
 /tmp/
 /diagnostics-local/
-/docs/
 
 # IDE, OS and local agent state
 .idea/
@@ -69,3 +68,19 @@ Thumbs.db
 /src/public/css/filament/
 /src/public/js/filament/
 /src/public/fonts/filament/
+
+# Keep local notes private. Only the public documentation is tracked.
+/docs/*
+!/docs/architecture.md
+!/docs/data-model.md
+!/docs/engineering-decisions.md
+!/docs/current-limitations.md
+!/docs/cases/
+/docs/cases/*
+!/docs/cases/data-versioning-under-incomplete-observations.md
+!/docs/cases/data-consistency-across-external-api-calls.md
+!/docs/cases/safe-database-schema-evolution.md
+!/docs/cases/semantic-deduplication-and-evidence-retrieval.md
+!/docs/cases/controlled-external-data-ingestion.md
+!/docs/cases/deterministic-decision-logic-and-ai-integration.md
+!/docs/cases/relational-modeling-of-versioned-assets.md

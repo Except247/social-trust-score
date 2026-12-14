@@ -1,8 +1,51 @@
 # Social Trust Score
 
-Social Trust Score помогает извлекать проверяемые утверждения из публичных публикаций X/Twitter и показывать результаты их проверки. Результат отражает доступные системе сведения и ограничения подбора доказательств.
+Приложение извлекает проверяемые утверждения из публичных публикаций X/Twitter и сопоставляет их с тезисами, уже сохранёнными по той же теме. Вердикт относится к отдельному утверждению. Совпадение с другими публикациями само по себе не подтверждает достоверность сведений.
 
-Стек: PHP 8.4 и Laravel 13, Filament, Laravel AI SDK и OpenAI, PostgreSQL 17 с pgvector, Redis, Vue 3, TypeScript, Vite и SCSS. Nginx и PHP работают в Docker Compose. Kafka и Kafka UI доступны отдельно для учебных сценариев. Позже планируется подключение Kafka для фоновой проверки утверждений.
+## Как проходит анализ
+
+1. Пользователь вводит URL в [SPA](http://localhost:8080/sources/create). [POST /api/sources/analyze](src/routes/api.php) принимает `inputType` со значением `url` и поле `url`.
+2. [IngestSocialPostService](src/app/Application/Social/IngestSocialPostService.php) получает HTML, при необходимости уточняет ID автора через X API и регистрирует пост с выбранной версией в PostgreSQL.
+3. [AnalyzeSocialPostService](src/app/Application/Social/AnalyzeSocialPostService.php) при совпадении текста с версией извлекает утверждения. Для каждого тезиса система ищет или создаёт канонический Claim в пределах темы Subject и связывает исходную формулировку с версией через ClaimOccurrence.
+4. Система подбирает близкие Claims, оценивает их отношение к тезису и применяет правило вердикта. [Контроллер](src/app/Http/Controllers/Api/SourceAnalysisController.php) возвращает JSON в том же запросе. В Filament доступны публикации, Claims и Subjects.
+
+Если список утверждений пуст, ответ содержит такой фрагмент.
+
+```json
+{"status":"completed","source":{"analysis":{"claims":[]}}}
+```
+
+Пустой список возможен и при пропуске извлечения, если новый текст не совпал с сохранённой версией. [Формат ответа](src/app/Http/Mappers/SocialPostResponseMapper.php) не содержит причины пропуска.
+
+## Key Engineering Decisions
+
+| Подробный кейс | Правило | Реализация |
+|---|---|---|
+| [Версии поста](docs/cases/data-versioning-under-incomplete-observations.md) | При неизвестном составе вложений существующая версия сохраняется. Для полных данных сравниваются текст и порядок ID медиа. | [registerVersion()](src/app/Services/Social/SocialPostRegistrationService.php#L164) |
+| [Привязка результата](docs/cases/data-consistency-across-external-api-calls.md) | После извлечения сверяются выбранная версия, текст, внешний ID и платформа. | [assertVersionMatchesPost()](src/app/Services/Social/Claim/ClaimRegistrationService.php#L66) |
+| [Изменение схемы](docs/cases/safe-database-schema-evolution.md) | Миграция останавливается при конфликте старого названия темы и связи. | [Миграция темы](src/database/migrations/2026_12_04_153205_consolidate_claim_subject.php#L12) |
+| [Два порога поиска](docs/cases/semantic-deduplication-and-evidence-retrieval.md) | Для повторного использования Claim задано 0,95, для контекста — 0,75 и до 20 соседей. | [findSimilar()](src/app/Services/Social/Claim/ClaimSimilaritySearchService.php#L16) и [search()](src/app/Services/Social/Claim/Evidence/ClaimEvidenceSearchService.php#L17) |
+| [Получение HTML](docs/cases/controlled-external-data-ingestion.md) | Загрузчик проверяет адреса и переходы. Поиск автора через X API нужен только при отсутствии ID. | [load()](src/app/Services/Social/Parsers/Twitter/TwitterPostHtmlLoader.php#L34) и [parse()](src/app/Services/Social/Parsers/Twitter/TwitterApiParserService.php#L15) |
+| [Правило вердикта](docs/cases/deterministic-decision-logic-and-ai-integration.md) | Модель оценивает пары. PHP возвращает unresolved при конфликте поддержки и опровержения. | [aggregate()](src/app/Services/Social/Claim/Evidence/ClaimEvidenceAggregationService.php#L18) |
+| [Медиа в версиях](docs/cases/relational-modeling-of-versioned-assets.md) | Актив переиспользуется, позиция и метаданные хранятся в связи с версией. | [registerMedia()](src/app/Services/Social/SocialPostRegistrationService.php#L216) |
+
+## Архитектура и стек
+
+Одно Laravel-приложение обслуживает API и Filament. Основной сценарий синхронный. Транзакция регистрации поста завершается до вызовов AI.
+
+- [Backend](src/composer.json) — PHP 8.4, Laravel 13, Filament, Laravel AI SDK для embeddings и [HTTP-клиент OpenAI](src/app/Services/Ai/OpenAi/OpenAiClient.php) для текста.
+- [Хранение и окружение](docker-compose.yml) — PostgreSQL 17 с pgvector, Nginx и PHP в Docker Compose. Redis доступен в Compose. [Пример окружения](src/.env.example) использует database для кэша и очереди.
+- [Frontend](src/package.json) — Vue 3, TypeScript, Vite и SCSS.
+- Kafka и Kafka UI вынесены в учебный профиль. Фоновая проверка через Kafka остаётся планом.
+
+[Архитектура и последовательность вызовов](docs/architecture.md) · [Модель данных и ER](docs/data-model.md) · [Карта решений](docs/engineering-decisions.md) · [Текущие ограничения](docs/current-limitations.md)
+
+## Границы результата
+
+- HTML может содержать только превью. Медиа не скачиваются и не анализируются моделью.
+- Система не проверяет независимость источников и не сохраняет набор evidence. Полноценная проверка официальных источников отсутствует.
+- Параллельные запросы могут дублировать Claims и проверки или перезаписывать вердикт. Повторный анализ может снова вызвать платные API.
+- Экспериментальный провайдер полного X API не подключён к основному маршруту.
 
 ## Локальный запуск
 
@@ -65,17 +108,6 @@ Social Trust Score помогает извлекать проверяемые у
    ```
 
 Приложение доступно на `http://localhost:8080/sources/create`, Filament — на `http://localhost:8080/admin`. Панель работает с публикациями, Claims и Subjects. Ресурсы Filament автоматически публикуются через Composer-хук post-autoload-dump.
-
-## Как проходит анализ
-
-`POST /api/sources/analyze` запускает получение публичного HTML и регистрацию поста. Известные вложения сохраняются как метаданные и связи с конкретной версией. Регистрация возвращает ID выбранной версии до обращения к AI. Извлечённое утверждение переиспользует семантически близкий канонический Claim в пределах Subject или создаёт новый. ClaimOccurrence сохраняет исходную формулировку и ссылку на выбранную версию. Верификация подбирает близкие Claims, оценивает их отношение к утверждению и возвращает вердикт или недостаточность данных.
-
-Ограничения:
-
-- HTML не гарантирует полный состав вложений. Open Graph может показать превью при неизвестном составе. Файлы медиа не скачиваются и не сохраняются локально. AI-анализ изображений отсутствует.
-- Поиск evidence использует близкие Claims без подтверждения независимости источников. Использованный набор evidence не сохраняется. Полноценная проверка официальных источников ещё не реализована.
-- Параллельная регистрация может создать семантический дубль Claim. Конкурентные запуски проверки могут создать две начальные записи или перезаписать вердикт.
-- Действующий X API fallback получает ID автора. Экспериментальный полный X API в текущий маршрут не подключён.
 
 ## Kafka learning
 
