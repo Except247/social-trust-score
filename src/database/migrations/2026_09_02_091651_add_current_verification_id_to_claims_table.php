@@ -26,7 +26,9 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('claims', function (Blueprint $table) {
-            //
+            $table->dropConstrainedForeignId(
+                'current_verification_id',
+            );
         });
     }
 };
