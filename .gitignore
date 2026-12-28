@@ -71,6 +71,9 @@ Thumbs.db
 
 # Keep local notes private. Only the public documentation is tracked.
 /docs/*
+!/docs/adr/
+/docs/adr/*
+!/docs/adr/0001-claim-uniqueness-expression-index.md
 !/docs/architecture.md
 !/docs/data-model.md
 !/docs/engineering-decisions.md
