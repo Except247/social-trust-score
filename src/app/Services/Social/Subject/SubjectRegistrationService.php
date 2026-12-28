@@ -15,7 +15,7 @@ final readonly class SubjectRegistrationService
 
         $normalizedName = $this->normalizeName($name);
 
-        return Subject::query()->firstOrCreate(
+        return Subject::query()->sharedLock()->firstOrCreate(
             [
                 'normalized_name' => $normalizedName,
             ],

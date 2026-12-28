@@ -17,7 +17,7 @@ $basePath = dirname(__DIR__, 3);
 require $basePath . '/vendor/autoload.php';
 
 try {
-    if ($argc !== 9) {
+    if ($argc !== 10) {
         throw new InvalidArgumentException(
             'Invalid worker arguments.',
         );
@@ -33,6 +33,7 @@ try {
         $text,
         $subject,
         $participants,
+        $target,
     ] = $argv;
 
     if (getenv('APP_ENV') !== 'testing') {
@@ -76,8 +77,10 @@ try {
     );
 
     $barrier = new FileBarrier($barrierDirectory, (int) $participants, 30);
-    DB::connection()->beforeExecuting(static function (string $sql) use ($barrier, $participantId): void {
-        if (str_starts_with(ltrim($sql), 'INSERT INTO claims ')) {
+    DB::statement("SET lock_timeout = '10s'");
+    $pattern = '/^\s*insert\s+into\s+"?'.preg_quote($target, '/').'"?[\s(]/i';
+    DB::connection()->beforeExecuting(static function (string $sql) use ($barrier, $participantId, $pattern): void {
+        if (preg_match($pattern, $sql)) {
             $barrier->await($participantId);
         }
     });

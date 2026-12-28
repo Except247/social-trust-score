@@ -19,35 +19,55 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
 {
     use DatabaseTruncation;
 
-    private const int PARTICIPANTS = 32;
+    public function test_new_subject_race(): void
+    {
+        $this->race('subjects', 4);
+    }
+
+    public function test_same_version_and_claim_race(): void
+    {
+        $this->race('claim_occurrences', 4);
+    }
 
     public function test_concurrent_registration_creates_one_claim(): void
+    {
+        $this->race('claims', 32);
+    }
+
+    private function race(string $target, int $participants): void
     {
         $this->seed(SocialPlatformSeeder::class);
 
         $subjectName = 'NVIDIA RTX 6090';
         $text = 'NVIDIA RTX 6090 will have 48 GB of memory.';
 
-        $subject = Subject::query()->create([
+        $subject = $target === 'subjects' ? null : Subject::query()->create([
             'name' => $subjectName,
             'normalized_name' => mb_strtolower($subjectName),
         ]);
 
         $this->assertSame(0, DB::transactionLevel());
-        $this->assertDatabaseEmpty('claims');
+        $shared = $target === 'claim_occurrences';
+        if ($shared) {
+            Claim::create(['subject_id' => $subject->id, 'normalized_text' => $text]);
+        }
+        $ids = [];
         $directory = sys_get_temp_dir().'/claim-registration-'.bin2hex(random_bytes(16));
         File::makeDirectory($directory, 0700);
         $workers = [];
         $versions = [];
 
         try {
-            for ($i = 1; $i <= self::PARTICIPANTS; $i++) {
-                $postId = (string) (100000 + $i);
-                $authorId = (string) (200000 + $i);
-                $post = SocialPostFixture::register($postId, $authorId, $text);
-                $versions[] = $post->versionId;
+            for ($i = 1; $i <= $participants; $i++) {
+                $ids[] = "worker-$i";
+                if (! $shared || $i === 1) {
+                    $postId = (string) (100000 + $i);
+                    $authorId = (string) (200000 + $i);
+                    $post = SocialPostFixture::register($postId, $authorId, $text);
+                    $versions[] = $post->versionId;
+                }
                 $workers[] = $this->makeWorker(
-                    "worker-$i", $directory, $postId, $authorId, $post->versionId, $text, $subjectName,
+                    "worker-$i", $directory, $postId, $authorId, $post->versionId, $text, $subjectName, $participants, $target,
                 );
             }
 
@@ -62,14 +82,20 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
                 $results[] = json_decode($worker->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             }
 
-            $this->assertCount(self::PARTICIPANTS, array_unique(array_column($results, 'backend_pid')));
-            $this->assertCount(self::PARTICIPANTS, glob($directory.'/*.ready'));
-            $this->assertCount(1, array_keys(array_column($results, 'created'), true, true));
-            $this->assertCount(31, array_keys(array_column($results, 'created'), false, true));
+            $this->assertCount($participants, array_unique(array_column($results, 'backend_pid')));
+            $this->assertCount($participants, glob($directory.'/*.ready'));
+            $this->assertEqualsCanonicalizing($ids, array_column($results, 'participant_id'));
+            $this->assertCount($shared ? 0 : 1, array_keys(array_column($results, 'created'), true, true));
+            $this->assertCount($shared ? $participants : $participants - 1, array_keys(array_column($results, 'created'), false, true));
             $claim = Claim::query()->sole();
-            $this->assertSame($subject->id, $claim->subject_id);
+            $stored = Subject::query()->sole();
+            $this->assertSame(mb_strtolower($subjectName), $stored->normalized_name);
+            $this->assertSame($stored->id, $claim->subject_id);
+            $this->assertDatabaseCount('claim_occurrences', count($versions));
             $this->assertSame($text, $claim->normalized_text);
-            $this->assertSame([$claim->id], array_unique(array_column($results, 'claim_id')));
+            foreach ($results as $result) {
+                $this->assertSame($claim->id, $result['claim_id']);
+            }
             $this->assertEqualsCanonicalizing(
                 $versions,
                 $claim->occurrences()->where('original_text', $text)->pluck('social_post_version_id')->all(),
@@ -91,6 +117,8 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
         int $versionId,
         string $text,
         string $subject,
+        int $participants,
+        string $target,
     ): Process {
         return new Process(
             command: [
@@ -105,7 +133,8 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
                 (string) $versionId,
                 $text,
                 $subject,
-                (string) self::PARTICIPANTS,
+                (string) $participants,
+                $target,
             ],
             cwd: base_path(),
             env: [
