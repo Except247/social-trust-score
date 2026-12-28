@@ -13,12 +13,6 @@ final readonly class SubjectRegistrationService
     {
         $name = trim($subjectName);
 
-        if ($name === '') {
-            throw new InvalidArgumentException(
-                'Subject name cannot be empty.',
-            );
-        }
-
         $normalizedName = $this->normalizeName($name);
 
         return Subject::query()->firstOrCreate(
@@ -31,8 +25,13 @@ final readonly class SubjectRegistrationService
         );
     }
 
-    private function normalizeName(string $name): string
+    public function normalizeName(string $name): string
     {
+        $name = trim($name);
+        if ($name === '') {
+            throw new InvalidArgumentException('Subject name cannot be empty.');
+        }
+
         return mb_strtolower($name);
     }
 }

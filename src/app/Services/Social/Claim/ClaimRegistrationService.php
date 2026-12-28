@@ -11,6 +11,7 @@ use App\Domain\Social\Enums\SocialPlatformType;
 use App\Models\Claim;
 use App\Models\ClaimOccurrence;
 use App\Models\SocialPostVersion;
+use App\Models\Subject;
 use App\Services\Social\Subject\SubjectRegistrationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -37,17 +38,27 @@ final readonly class ClaimRegistrationService
             throw new InvalidArgumentException('Normalized claim cannot be empty.');
         }
 
-        $this->assertVersionMatchesPost($registeredPost);
+        $subjectName = $this->subjectRegistrationService->normalizeName($claimData->subject ?? '');
+        $exact = $this->validateVersionAndCheckExact($registeredPost, $subjectName, $normalizedClaim);
+        $embedding = $exact ? null : $this->claimEmbeddingService->generate($normalizedClaim);
 
-        $embedding = $this->claimEmbeddingService->generate($normalizedClaim);
-
-        return DB::transaction(function () use ($claimData, $registeredPost, $normalizedClaim, $embedding): Claim {
+        return DB::transaction(function () use ($claimData, $registeredPost, $normalizedClaim, $subjectName, $embedding): Claim {
+            // The version or exact key may have changed while waiting for the provider.
+            $hasExactClaim = $embedding === null
+                || $this->validateVersionAndCheckExact($registeredPost, $subjectName, $normalizedClaim);
             $subject = $this->subjectRegistrationService->register($claimData->subject);
 
-            $similar = $this->claimSimilaritySearchService->findSimilar($embedding, $subject->id);
-            $claim = $similar === null
-                ? $this->insertOrGetExact($subject->id, $normalizedClaim, $embedding)
-                : $this->resolveSimilar($similar, $normalizedClaim);
+            if ($hasExactClaim) {
+                $claim = $this->byDigest($subject->id, $normalizedClaim)
+                    ->where('normalized_text', $normalizedClaim)
+                    ->sharedLock()
+                    ->first() ?? throw new RuntimeException('Exact claim changed during registration.');
+            } else {
+                $similar = $this->claimSimilaritySearchService->findSimilar($embedding, $subject->id);
+                $claim = $similar === null
+                    ? $this->insertOrGetExact($subject->id, $normalizedClaim, $embedding)
+                    : $this->resolveSimilar($similar, $normalizedClaim);
+            }
 
             ClaimOccurrence::query()->firstOrCreate(
                 [
@@ -109,30 +120,44 @@ final readonly class ClaimRegistrationService
     }
 
     /** @return Builder<Claim> */
-    private function byDigest(int $subjectId, string $text): Builder
+    private function byDigest(int|Builder $subjectId, string $text): Builder
     {
         return Claim::query()
             ->where('subject_id', $subjectId)
             ->whereRaw("digest(normalized_text, 'sha256') = digest(?::text, 'sha256')", [$text]);
     }
 
-    private function assertVersionMatchesPost(RegisteredSocialPostData $registeredPost): void
-    {
+    private function validateVersionAndCheckExact(
+        RegisteredSocialPostData $registeredPost,
+        string $subjectName,
+        string $text,
+    ): bool {
         $postData = $registeredPost->post;
         $platformCode = match ($postData->socialPlatformType) {
             SocialPlatformType::Twitter => PlatformCode::Twitter,
         };
 
-        $matches = $registeredPost->matchesVersionText && SocialPostVersion::query()
+        // A scalar lookup keeps the version check and exact probe in one round trip.
+        $subjectId = Subject::query()->select('id')->where('normalized_name', $subjectName);
+        $candidate = $this->byDigest($subjectId, $text)->select('normalized_text');
+        $version = $registeredPost->matchesVersionText ? SocialPostVersion::query()
+            ->useWritePdo()
+            ->selectSub($candidate, 'candidate_text')
             ->whereKey($registeredPost->versionId)
             ->where('text', $postData->textContent)
             ->whereHas('post', fn ($query) => $query
                 ->where('external_id', $postData->externalPostId)
                 ->whereHas('platform', fn ($query) => $query->where('code', $platformCode)))
-            ->exists();
+            ->toBase()->first() : null;
 
-        if (! $matches) {
+        if ($version === null) {
             throw new InvalidArgumentException('The registered version does not match the analyzed post and text.');
         }
+
+        if ($version->candidate_text !== null && $version->candidate_text !== $text) {
+            throw new RuntimeException('Claim digest collision.');
+        }
+
+        return $version->candidate_text !== null;
     }
 }

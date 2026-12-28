@@ -8,6 +8,7 @@ use App\Data\Social\PostAnalysis\SocialClaimExtractedData;
 use App\Data\Social\RegisteredSocialPostData;
 use App\Models\Claim;
 use App\Services\Social\Claim\ClaimRegistrationService;
+use App\Services\Social\Subject\SubjectRegistrationService;
 use Database\Seeders\SocialPlatformSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,71 @@ final class ClaimRegistrationTest extends TestCase
         $this->assertEquals($first->embedding, $repeat->embedding);
         $this->assertDatabaseCount('claims', 1);
         $this->assertDatabaseCount('claim_occurrences', 1);
+    }
+
+    public function test_exact_match_skips_embeddings_and_vector_search_even_for_null_embedding(): void
+    {
+        $subject = app(SubjectRegistrationService::class)->register('GPU');
+        $existing = Claim::create(['subject_id' => $subject->id, 'normalized_text' => 'A', 'embedding' => null]);
+        DB::connection()->beforeExecuting(function (string $sql): void {
+            $this->assertStringNotContainsString('<=>', $sql);
+        });
+
+        $claim = app(ClaimRegistrationService::class)->register(
+            new SocialClaimExtractedData('Original', ' A ', ' gpu '), $this->post,
+        );
+
+        Embeddings::assertNothingGenerated();
+        $this->assertSame($existing->id, $claim->id);
+        $this->assertNull($claim->fresh()->embedding);
+        $this->assertSame($subject->id, $claim->subjectModel->id);
+        $this->assertDatabaseCount('claim_occurrences', 1);
+    }
+
+    public function test_invalid_version_cannot_use_exact_path(): void
+    {
+        $this->register('A');
+        $post = new RegisteredSocialPostData($this->post->post, $this->post->versionId, false);
+        $this->expectException(\InvalidArgumentException::class);
+        app(ClaimRegistrationService::class)->register(
+            new SocialClaimExtractedData('Original', 'A', 'GPU'), $post,
+        );
+    }
+
+    public function test_claim_appearing_during_embedding_is_reused_without_vector_search(): void
+    {
+        $level = DB::transactionLevel();
+        $existing = null;
+        Embeddings::fake(function () use ($level, &$existing) {
+            $this->assertSame($level, DB::transactionLevel());
+            $subject = app(SubjectRegistrationService::class)->register('GPU');
+            $existing = Claim::create(['subject_id' => $subject->id, 'normalized_text' => 'A']);
+            DB::connection()->beforeExecuting(function (string $sql): void {
+                $this->assertStringNotContainsString('<=>', $sql);
+            });
+
+            return [array_fill(0, 1536, 1.0)];
+        })->preventStrayEmbeddings();
+
+        $claim = app(ClaimRegistrationService::class)->register(
+            new SocialClaimExtractedData('Original', 'A', 'GPU'), $this->post,
+        );
+        $this->assertSame($existing->id, $claim->id);
+        $this->assertFalse($claim->wasRecentlyCreated);
+    }
+
+    public function test_version_is_revalidated_after_embedding(): void
+    {
+        Embeddings::fake(function () {
+            DB::table('social_post_versions')->where('id', $this->post->versionId)->update(['text' => 'Changed']);
+
+            return [array_fill(0, 1536, 1.0)];
+        })->preventStrayEmbeddings();
+
+        $this->expectException(\InvalidArgumentException::class);
+        app(ClaimRegistrationService::class)->register(
+            new SocialClaimExtractedData('Original', 'A', 'GPU'), $this->post,
+        );
     }
 
     public function test_subject_and_text_are_independent_parts_of_key(): void
@@ -106,7 +172,13 @@ final class ClaimRegistrationTest extends TestCase
             LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN RETURN 'constant'::bytea; END $$
             SQL);
         DB::statement("CREATE UNIQUE INDEX collision_idx ON claims (subject_id, digest(normalized_text, 'sha256'))");
-        $this->register('A');
+        $subject = app(SubjectRegistrationService::class)->register('GPU');
+        // Introduce the colliding row only after both exact probes have missed.
+        DB::connection()->beforeExecuting(static function (string $sql) use ($subject): void {
+            if (str_starts_with(ltrim($sql), 'INSERT INTO claims ')) {
+                Claim::create(['subject_id' => $subject->id, 'normalized_text' => 'A']);
+            }
+        });
 
         try {
             $this->register('B', 1);
@@ -115,8 +187,9 @@ final class ClaimRegistrationTest extends TestCase
             $this->assertSame('Claim conflict without an exact text match.', $exception->getMessage());
         }
 
-        $this->assertSame('A', Claim::query()->sole()->normalized_text);
-        $this->assertDatabaseCount('claim_occurrences', 1);
+        $this->assertDatabaseEmpty('claims');
+        $this->assertDatabaseEmpty('claim_occurrences');
+        Claim::create(['subject_id' => $subject->id, 'normalized_text' => 'A']);
         $this->expectExceptionMessage('Claim digest collision.');
         $this->register('B');
     }
