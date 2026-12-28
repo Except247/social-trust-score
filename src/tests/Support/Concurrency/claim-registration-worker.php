@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Data\Social\PostAnalysis\SocialClaimExtractedData;
 use App\Data\Social\RegisteredSocialPostData;
-use App\Models\Claim;
 use App\Services\Social\Claim\ClaimRegistrationService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +17,7 @@ $basePath = dirname(__DIR__, 3);
 require $basePath . '/vendor/autoload.php';
 
 try {
-    if ($argc !== 8) {
+    if ($argc !== 9) {
         throw new InvalidArgumentException(
             'Invalid worker arguments.',
         );
@@ -33,6 +32,7 @@ try {
         $versionId,
         $text,
         $subject,
+        $participants,
     ] = $argv;
 
     if (getenv('APP_ENV') !== 'testing') {
@@ -75,16 +75,12 @@ try {
         subject: $subject,
     );
 
-    $barrier = new FileBarrier($barrierDirectory);
-
-    Claim::creating(
-        static function (Claim $claim) use (
-            $barrier,
-            $participantId,
-        ): void {
+    $barrier = new FileBarrier($barrierDirectory, (int) $participants, 30);
+    DB::connection()->beforeExecuting(static function (string $sql) use ($barrier, $participantId): void {
+        if (str_starts_with(ltrim($sql), 'INSERT INTO claims ')) {
             $barrier->await($participantId);
-        },
-    );
+        }
+    });
 
     $claim = $app->make(ClaimRegistrationService::class)
         ->register($claimData, $registeredPost);
@@ -92,6 +88,7 @@ try {
     fwrite(STDOUT, json_encode([
             'participant_id' => $participantId,
             'claim_id' => $claim->id,
+            'created' => $claim->wasRecentlyCreated,
             'backend_pid' => $backendPid,
         ], JSON_THROW_ON_ERROR) . PHP_EOL);
 

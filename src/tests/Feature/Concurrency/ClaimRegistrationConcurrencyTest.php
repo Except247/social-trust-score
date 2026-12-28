@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Feature\Concurrency;
 
 use App\Models\Claim;
-use App\Models\ClaimOccurrence;
 use App\Models\Subject;
 use Database\Seeders\SocialPlatformSeeder;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
@@ -20,7 +19,9 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
 {
     use DatabaseTruncation;
 
-    public function test_concurrent_registration_creates_duplicate_claims(): void
+    private const int PARTICIPANTS = 32;
+
+    public function test_concurrent_registration_creates_one_claim(): void
     {
         $this->seed(SocialPlatformSeeder::class);
 
@@ -32,125 +33,53 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
             'normalized_name' => mb_strtolower($subjectName),
         ]);
 
-        $postA = SocialPostFixture::register(
-            postId: '100001',
-            authorId: '200001',
-            text: $text,
-        );
-
-        $postB = SocialPostFixture::register(
-            postId: '100002',
-            authorId: '200002',
-            text: $text,
-        );
-
         $this->assertSame(0, DB::transactionLevel());
         $this->assertDatabaseEmpty('claims');
-        $this->assertDatabaseEmpty('claim_occurrences');
-
-        $barrierDirectory = sys_get_temp_dir()
-            . '/claim-registration-'
-            . bin2hex(random_bytes(16));
-
-        File::makeDirectory($barrierDirectory, 0700);
-
-        $processA = $this->makeWorker(
-            participantId: 'worker-a',
-            barrierDirectory: $barrierDirectory,
-            postId: '100001',
-            authorId: '200001',
-            versionId: $postA->versionId,
-            text: $text,
-            subject: $subjectName,
-        );
-
-        $processB = $this->makeWorker(
-            participantId: 'worker-b',
-            barrierDirectory: $barrierDirectory,
-            postId: '100002',
-            authorId: '200002',
-            versionId: $postB->versionId,
-            text: $text,
-            subject: $subjectName,
-        );
+        $directory = sys_get_temp_dir().'/claim-registration-'.bin2hex(random_bytes(16));
+        File::makeDirectory($directory, 0700);
+        $workers = [];
+        $versions = [];
 
         try {
-            $processA->start();
-            $processB->start();
+            for ($i = 1; $i <= self::PARTICIPANTS; $i++) {
+                $postId = (string) (100000 + $i);
+                $authorId = (string) (200000 + $i);
+                $post = SocialPostFixture::register($postId, $authorId, $text);
+                $versions[] = $post->versionId;
+                $workers[] = $this->makeWorker(
+                    "worker-$i", $directory, $postId, $authorId, $post->versionId, $text, $subjectName,
+                );
+            }
 
-            $processA->wait();
-            $processB->wait();
+            foreach ($workers as $worker) {
+                $worker->start();
+            }
 
-            $this->assertTrue(
-                $processA->isSuccessful(),
-                $processA->getErrorOutput(),
+            $results = [];
+            foreach ($workers as $worker) {
+                $worker->wait();
+                $this->assertTrue($worker->isSuccessful(), $worker->getErrorOutput());
+                $results[] = json_decode($worker->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            }
+
+            $this->assertCount(self::PARTICIPANTS, array_unique(array_column($results, 'backend_pid')));
+            $this->assertCount(self::PARTICIPANTS, glob($directory.'/*.ready'));
+            $this->assertCount(1, array_keys(array_column($results, 'created'), true, true));
+            $this->assertCount(31, array_keys(array_column($results, 'created'), false, true));
+            $claim = Claim::query()->sole();
+            $this->assertSame($subject->id, $claim->subject_id);
+            $this->assertSame($text, $claim->normalized_text);
+            $this->assertSame([$claim->id], array_unique(array_column($results, 'claim_id')));
+            $this->assertEqualsCanonicalizing(
+                $versions,
+                $claim->occurrences()->where('original_text', $text)->pluck('social_post_version_id')->all(),
             );
-
-            $this->assertTrue(
-                $processB->isSuccessful(),
-                $processB->getErrorOutput(),
-            );
-
-            $resultA = json_decode(
-                $processA->getOutput(),
-                true,
-                512,
-                JSON_THROW_ON_ERROR,
-            );
-
-            $resultB = json_decode(
-                $processB->getOutput(),
-                true,
-                512,
-                JSON_THROW_ON_ERROR,
-            );
-
-            $this->assertNotSame(
-                $resultA['backend_pid'],
-                $resultB['backend_pid'],
-            );
-
-            $this->assertFileExists(
-                $barrierDirectory . '/worker-a.ready',
-            );
-
-            $this->assertFileExists(
-                $barrierDirectory . '/worker-b.ready',
-            );
-
-            $this->assertNotSame(
-                $resultA['claim_id'],
-                $resultB['claim_id'],
-            );
-
-            $this->assertDatabaseCount('subjects', 1);
-            $this->assertDatabaseCount('claims', 2);
-            $this->assertDatabaseCount('claim_occurrences', 2);
-
-            $this->assertSame(
-                2,
-                Claim::query()
-                    ->where('subject_id', $subject->id)
-                    ->where('normalized_text', $text)
-                    ->count(),
-            );
-
-            $this->assertDatabaseHas('claim_occurrences', [
-                'claim_id' => $resultA['claim_id'],
-                'social_post_version_id' => $postA->versionId,
-                'original_text' => $text,
-            ]);
-
-            $this->assertDatabaseHas('claim_occurrences', [
-                'claim_id' => $resultB['claim_id'],
-                'social_post_version_id' => $postB->versionId,
-                'original_text' => $text,
-            ]);
         } finally {
-            $processA->stop();
-            $processB->stop();
+            foreach ($workers as $worker) {
+                $worker->stop();
+            }
 
-            File::deleteDirectory($barrierDirectory);
+            File::deleteDirectory($directory);
         }
     }
 
@@ -176,6 +105,7 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
                 (string) $versionId,
                 $text,
                 $subject,
+                (string) self::PARTICIPANTS,
             ],
             cwd: base_path(),
             env: [
@@ -197,7 +127,7 @@ final class ClaimRegistrationConcurrencyTest extends TestCase
                 'TWITTER_BEARER' => 'testing-twitter-token',
                 'XDEBUG_MODE' => 'off',
             ],
-            timeout: 30,
+            timeout: 60,
         );
     }
 
