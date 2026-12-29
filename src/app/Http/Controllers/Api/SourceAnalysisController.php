@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Application\Social\AnalyzeSocialPostService;
 use App\Application\Social\IngestSocialPostService;
 use App\Domain\Social\Exceptions\InvalidSocialPostPayload;
+use App\Domain\Social\Exceptions\TwitterApi\TwitterApiException;
 use App\Domain\Social\Exceptions\TwitterHtml\TwitterHtmlException;
 use App\Domain\Social\Exceptions\UnsupportedSocialSourceUrl;
 use App\Http\Controllers\Controller;
@@ -29,7 +30,7 @@ final class SourceAnalysisController extends Controller
         try {
             $registeredPost = $this->ingestSocialPostService->execute($payload);
             $analysisData = $this->analyzeSocialPostService->execute($registeredPost);
-        } catch (TwitterHtmlException $exception) {
+        } catch (TwitterApiException|TwitterHtmlException $exception) {
             return response()->json(['message' => $exception->getMessage()], $exception->httpStatus());
         } catch (UnsupportedSocialSourceUrl|InvalidSocialPostPayload $exception) {
             return response()->json([

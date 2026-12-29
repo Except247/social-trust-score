@@ -11,15 +11,13 @@ class TwitterPostParserService implements SocialPostParserInterface
 {
     public function __construct(
         private readonly TwitterUrlParserService $urlParser,
-        private readonly TwitterHtmlParserService $htmlParser,
         private readonly TwitterApiParserService $apiParser,
     ) {}
 
     public function parse(string $url): SocialPostData
     {
         $urlData = $this->urlParser->parse($url);
-        $postData = $this->htmlParser->parse($urlData);
-        $postData = $this->apiParser->parse($postData);
+        $postData = $this->apiParser->parse($urlData);
 
         return new SocialPostData(
             socialPlatformType: SocialPlatformType::Twitter,

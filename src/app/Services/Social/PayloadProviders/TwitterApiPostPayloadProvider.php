@@ -26,12 +26,11 @@ final class TwitterApiPostPayloadProvider implements SocialPostPayloadProviderIn
 {
     private const TWEET_FIELDS = [
         'id', 'text', 'author_id', 'created_at', 'lang', 'entities', 'attachments',
-        'referenced_tweets', 'public_metrics',
+        'referenced_tweets', 'public_metrics', 'conversation_id', 'note_tweet',
     ];
 
     private const EXPANSIONS = [
-        'author_id', 'attachments.media_keys', 'referenced_tweets.id',
-        'referenced_tweets.id.author_id',
+        'author_id', 'attachments.media_keys',
     ];
 
     private const USER_FIELDS = [
@@ -40,7 +39,7 @@ final class TwitterApiPostPayloadProvider implements SocialPostPayloadProviderIn
 
     private const MEDIA_FIELDS = [
         'media_key', 'type', 'url', 'preview_image_url', 'alt_text',
-        'width', 'height', 'duration_ms',
+        'width', 'height', 'duration_ms', 'variants',
     ];
 
     public function __construct(private readonly Factory $http) {}
@@ -61,7 +60,7 @@ final class TwitterApiPostPayloadProvider implements SocialPostPayloadProviderIn
             throw InvalidSocialPostPayload::unsupportedPlatform($platform->value);
         }
 
-        $token = config('social.twitter.bearer_token');
+        $token = config('services.x.bearer_token');
         if (! is_string($token) || trim($token) === '') {
             throw TwitterApiConfigurationException::missingBearerToken();
         }
@@ -74,6 +73,7 @@ final class TwitterApiPostPayloadProvider implements SocialPostPayloadProviderIn
             $response = $this->http
                 ->withToken($token)
                 ->acceptJson()
+                ->withoutRedirecting()
                 ->connectTimeout($connectTimeout)
                 ->timeout($timeout)
                 ->get(sprintf('%s/tweets/%s', $baseUrl, rawurlencode($externalPostId)), [
@@ -108,6 +108,12 @@ final class TwitterApiPostPayloadProvider implements SocialPostPayloadProviderIn
         }
 
         if (! is_array($payload) || ! isset($payload['data']) || ! is_array($payload['data'])) {
+            // X can report an unavailable resource inside a successful HTTP response.
+            $type = $payload['errors'][0]['type'] ?? null;
+            if (is_string($type) && str_ends_with($type, '/resource-not-found')) {
+                throw new TwitterPostNotFoundException;
+            }
+
             throw new InvalidTwitterApiResponseException;
         }
 
